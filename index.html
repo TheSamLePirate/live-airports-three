@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>Live Airports — 3D</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #06080d; overflow: hidden; }
+      #app { position: fixed; inset: 0; }
+      #hud {
+        position: fixed; left: 14px; top: 12px; color: #cfe0ff; font: 13px/1.5 system-ui, sans-serif;
+        background: rgba(8,12,20,.55); border: 1px solid rgba(160,190,255,.18);
+        border-radius: 10px; padding: 10px 12px; backdrop-filter: blur(6px); pointer-events: none;
+      }
+      #hud b { color: #fff; font-size: 15px; letter-spacing: .04em; }
+      #hud .dim { opacity: .75; }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <div id="hud">
+      <b>LIVE AIRPORTS</b><br />
+      <span class="dim" id="status">booting…</span>
+    </div>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>
