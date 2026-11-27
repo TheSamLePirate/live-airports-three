@@ -18,6 +18,7 @@ export function buildAirport(field: Airfield): { group: THREE.Group; center: THR
   );
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
+  ground.name = "ground";
   group.add(ground);
 
   // runways

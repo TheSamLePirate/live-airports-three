@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { fieldByCode } from "./runways";
 import { buildAirport } from "./airport";
+import { loadRelief } from "./relief";
 
 const app = document.getElementById("app")!;
 const status = document.getElementById("status")!;
@@ -49,6 +50,13 @@ async function loadAirport() {
   if (airportGroup) scene.remove(airportGroup);
   airportGroup = group;
   scene.add(group);
+  // real relief (Mapterhorn terrarium) — replaces the flat disc once in; falls back on error
+  loadRelief(field.lat, field.lon, scale, field.elev).then((mesh) => {
+    if (!airportGroup) return;
+    const old = airportGroup.children.find((c) => c.name === "ground");
+    if (old) airportGroup.remove(old);
+    airportGroup.add(mesh);
+  }).catch(() => {});
   orbitSpan = Math.max(scale * 1.05, 2600);
   status.textContent = `${field.name} (${field.ident}) · ${field.runways.length} runway${field.runways.length > 1 ? "s" : ""} · three ${THREE.REVISION}`;
 }
