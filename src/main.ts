@@ -2,10 +2,13 @@ import * as THREE from "three";
 import { fieldByCode } from "./runways";
 import { buildAirport } from "./airport";
 import { loadRelief } from "./relief";
+import { buildSatelliteGround } from "./satellite";
+
+interface Region { id: string; label: string; west: number; north: number; step: number; columns: number; rows: number; pages: { name: string; color: string; cover: string }[] }
 
 const app = document.getElementById("app")!;
 const status = document.getElementById("status")!;
-const ident = (new URLSearchParams(location.search).get("ident") || "EHAM").toUpperCase();
+const ident = (new URLSearchParams(location.search).get("ident") || "LFPG").toUpperCase();
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -50,13 +53,30 @@ async function loadAirport() {
   if (airportGroup) scene.remove(airportGroup);
   airportGroup = group;
   scene.add(group);
-  // real relief (Mapterhorn terrarium) — replaces the flat disc once in; falls back on error
-  loadRelief(field.lat, field.lon, scale, field.elev).then((mesh) => {
-    if (!airportGroup) return;
-    const old = airportGroup.children.find((c) => c.name === "ground");
-    if (old) airportGroup.remove(old);
-    airportGroup.add(mesh);
-  }).catch(() => {});
+  // satellite ground (Sentinel-2 ktx2, black-hole-gpu's data pipeline) when the region has one;
+  // otherwise the Mapterhorn relief mesh — either replaces the flat disc once in
+  const trySatellite = async (): Promise<boolean> => {
+    try {
+      const manifest = await fetch("/earth-surface/manifest.json").then((r) => (r.ok ? r.json() : null)).catch(() => null);
+      if (!manifest?.regions) return false;
+      const sat = await buildSatelliteGround(renderer, manifest.regions as Region[], field.lat, field.lon);
+      if (!sat) return false;
+      const old = airportGroup!.children.find((c) => c.name === "ground");
+      if (old) airportGroup!.remove(old);
+      airportGroup!.add(sat.group);
+      status.textContent = `${field.name} (${field.ident}) · ${sat.region.label} satellite · ${field.runways.length} runway${field.runways.length > 1 ? "s" : ""} · three ${THREE.REVISION}`;
+      return true;
+    } catch { return false; }
+  };
+  trySatellite().then((ok) => {
+    if (ok) return;
+    loadRelief(field.lat, field.lon, scale, field.elev).then((mesh) => {
+      if (!airportGroup) return;
+      const old = airportGroup.children.find((c) => c.name === "ground");
+      if (old) airportGroup.remove(old);
+      airportGroup.add(mesh);
+    }).catch(() => {});
+  });
   orbitSpan = Math.max(scale * 1.05, 2600);
   status.textContent = `${field.name} (${field.ident}) · ${field.runways.length} runway${field.runways.length > 1 ? "s" : ""} · three ${THREE.REVISION}`;
 }
