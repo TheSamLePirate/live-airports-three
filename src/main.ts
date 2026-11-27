@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { fieldByCode } from "./runways";
 import { buildAirport } from "./airport";
 import { loadRelief } from "./relief";
+import { createPlanes } from "./planes";
 import { buildSatelliteGround } from "./satellite";
 
 interface Region { id: string; label: string; west: number; north: number; step: number; columns: number; rows: number; pages: { name: string; color: string; cover: string }[] }
@@ -41,6 +42,7 @@ scene.add(sun);
 
 let airportGroup: THREE.Group | null = null;
 let orbitSpan = 2200;
+let currentPlanes: { update(dt: number): void } | null = null;
 
 async function loadAirport() {
   status.textContent = `loading ${ident}…`;
@@ -49,9 +51,12 @@ async function loadAirport() {
     status.textContent = `${ident} not found — try ?ident=EHAM, LFPG, KATL, KORD…`;
     return;
   }
-  const { group, scale } = buildAirport(field);
+  const { group, scale, runways: runwayGeoms } = buildAirport(field);
   if (airportGroup) scene.remove(airportGroup);
   airportGroup = group;
+  const planes = createPlanes(runwayGeoms);
+  group.add(planes.group);
+  currentPlanes = planes;
   scene.add(group);
   // satellite ground (Sentinel-2 ktx2, black-hole-gpu's data pipeline) when the region has one;
   // otherwise the Mapterhorn relief mesh — either replaces the flat disc once in
@@ -82,14 +87,14 @@ async function loadAirport() {
 }
 
 const clock = new THREE.Clock();
-let frame = 0;
 function tick() {
-  const t = clock.getElapsedTime();
+  const dt = Math.min(clock.getDelta(), 0.1);
+  const t = clock.elapsedTime;
+  currentPlanes?.update(dt);
   const a = t * 0.1 + 0.6;
   camera.position.set(Math.sin(a) * orbitSpan, orbitSpan * 0.34, Math.cos(a) * orbitSpan);
   camera.lookAt(0, 20, 0);
   renderer.render(scene, camera);
-  if (++frame === 3) status.textContent = status.textContent;
   requestAnimationFrame(tick);
 }
 

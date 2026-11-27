@@ -2,7 +2,14 @@ import * as THREE from "three";
 import { offsetM, type Airfield } from "./runways";
 
 /** Build the 3D airport (ground, runways, apron, terminal, tower) for an airfield. */
-export function buildAirport(field: Airfield): { group: THREE.Group; center: THREE.Vector3; scale: number } {
+export interface RunwayGeom {
+  ang: number;        // rotation about Y for the runway's local +Z (le → he)
+  len: number;        // [m]
+  le: { x: number; z: number };
+  he: { x: number; z: number };
+}
+
+export function buildAirport(field: Airfield): { group: THREE.Group; center: THREE.Vector3; scale: number; runways: RunwayGeom[] } {
   const group = new THREE.Group();
   const { lat, lon } = field;
 
@@ -22,6 +29,7 @@ export function buildAirport(field: Airfield): { group: THREE.Group; center: THR
   group.add(ground);
 
   // runways
+  const runwayGeoms: RunwayGeom[] = [];
   for (const rw of field.runways) {
     const { x: leX, z: leZ } = offsetM(lat, lon, rw.lat1, rw.lon1);
     const { x: heX, z: heZ } = offsetM(lat, lon, rw.lat2, rw.lon2);
@@ -29,6 +37,7 @@ export function buildAirport(field: Airfield): { group: THREE.Group; center: THR
     const dx = heX - leX, dz = heZ - leZ;
     const len = Math.hypot(dx, dz);
     const ang = Math.atan2(dx, dz); // rotation about Y so the runway's local +Z points to he
+    runwayGeoms.push({ ang, len, le: { x: leX, z: leZ }, he: { x: heX, z: heZ } });
     const asphalt = new THREE.Mesh(
       new THREE.BoxGeometry(rw.wid, 2, len),
       new THREE.MeshStandardMaterial({ color: 0x1d1f24, roughness: 0.95 })
@@ -116,5 +125,5 @@ export function buildAirport(field: Airfield): { group: THREE.Group; center: THR
   group.add(cab);
 
   const center = new THREE.Vector3(0, 0, 0);
-  return { group, center, scale: span };
+  return { group, center, scale: span, runways: runwayGeoms };
 }
