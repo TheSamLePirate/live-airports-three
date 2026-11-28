@@ -50,11 +50,13 @@ function buildAircraft(): THREE.Group {
 }
 
 interface Plane {
+  id: string;
   group: THREE.Group;
   geom: RunwayGeom;
   phase: "takeoff" | "landing";
   t: number;        // loop time
   duration: number; // seconds per loop
+  prev: THREE.Vector3;
 }
 
 /** One aircraft per runway (up to 3), each alternating takeoff/landing on a loop. */
@@ -69,10 +71,12 @@ export function createPlanes(runways: RunwayGeom[]): { group: THREE.Group; updat
     p.scale.setScalar(1.6); // visual scale — not to-scale (airport is ~km, planes ~60m)
     group.add(p);
     planes.push({
+      id: `plane-${i}`,
       group: p, geom,
       phase: i % 2 === 0 ? "takeoff" : "landing",
       t: -(i * 11) % 22,
       duration: 34,
+      prev: new THREE.Vector3(),
     });
   }
 
@@ -80,6 +84,7 @@ export function createPlanes(runways: RunwayGeom[]): { group: THREE.Group; updat
     for (const pl of planes) {
       pl.t += dt;
       if (pl.t < 0) { pl.group.visible = false; continue; }
+      pl.prev.copy(pl.group.position);
       pl.group.visible = true;
       const { ang, len, le, he } = pl.geom;
       const dirX = Math.sin(ang), dirZ = Math.cos(ang); // unit vector le → he
@@ -118,5 +123,5 @@ export function createPlanes(runways: RunwayGeom[]): { group: THREE.Group; updat
       pl.group.rotateZ(isTakeoff ? 0.05 * Math.sin(pl.t * 0.6) : -0.06 * Math.sin(pl.t * 0.5));
     }
   };
-  return { group, update };
+  return { group, update, planes };
 }

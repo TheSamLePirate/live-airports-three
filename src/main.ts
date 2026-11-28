@@ -3,6 +3,8 @@ import { fieldByCode } from "./runways";
 import { buildAirport } from "./airport";
 import { loadRelief } from "./relief";
 import { createPlanes } from "./planes";
+import { AirportDirector, type Lander, type RunwayWay } from "./director";
+import type { RunwayGeom } from "./airport";
 import { buildSatelliteGround } from "./satellite";
 
 interface Region { id: string; label: string; west: number; north: number; step: number; columns: number; rows: number; pages: { name: string; color: string; cover: string }[] }
@@ -41,8 +43,17 @@ sun.shadow.camera.bottom = -3200;
 scene.add(sun);
 
 let airportGroup: THREE.Group | null = null;
-let orbitSpan = 2200;
-let currentPlanes: { update(dt: number): void } | null = null;
+let currentPlanes: { update(dt: number): void; planes: any[] } | null = null;
+let currentWay: RunwayWay | null = null;
+
+function wayFor(geom: RunwayGeom): RunwayWay {
+  const d = [Math.sin(geom.ang), 0, Math.cos(geom.ang)] as [number, number, number];
+  const r = [Math.cos(geom.ang), 0, -Math.sin(geom.ang)] as [number, number, number];
+  return { o: [0, 0, 0], d, r, up: [0, 1, 0], len: geom.len, name: "" };
+}
+
+const director = new AirportDirector();
+director.mode = (new URLSearchParams(location.search).get("cam") as any) || "cinema";
 
 async function loadAirport() {
   status.textContent = `loading ${ident}…`;
@@ -57,6 +68,7 @@ async function loadAirport() {
   const planes = createPlanes(runwayGeoms);
   group.add(planes.group);
   currentPlanes = planes;
+  currentWay = wayFor(runwayGeoms[0]!);
   scene.add(group);
   // satellite ground (Sentinel-2 ktx2, black-hole-gpu's data pipeline) when the region has one;
   // otherwise the Mapterhorn relief mesh — either replaces the flat disc once in
@@ -82,18 +94,75 @@ async function loadAirport() {
       airportGroup.add(mesh);
     }).catch(() => {});
   });
-  orbitSpan = Math.max(scale * 1.05, 2600);
   status.textContent = `${field.name} (${field.ident}) · ${field.runways.length} runway${field.runways.length > 1 ? "s" : ""} · three ${THREE.REVISION}`;
 }
 
 const clock = new THREE.Clock();
+const _aim = new THREE.Vector3();
+const _up = new THREE.Vector3();
+const _eye = new THREE.Vector3();
 function tick() {
   const dt = Math.min(clock.getDelta(), 0.1);
-  const t = clock.elapsedTime;
   currentPlanes?.update(dt);
-  const a = t * 0.1 + 0.6;
-  camera.position.set(Math.sin(a) * orbitSpan, orbitSpan * 0.34, Math.cos(a) * orbitSpan);
-  camera.lookAt(0, 20, 0);
+
+  // the director: film the first visible plane (or the tower view down the approach)
+  const planes = currentPlanes?.planes ?? [];
+  const filmed = planes.find((p) => p.group.visible && p.t >= 0) ?? null;
+  director.follow(filmed ? filmed.id : "");
+  let L: Lander | null = null;
+  if (filmed && currentWay) {
+    const geom = filmed.geom as RunwayGeom;
+    currentWay = wayFor(geom);
+    const dirX = Math.sin(geom.ang), dirZ = Math.cos(geom.ang);
+    const rX = Math.cos(geom.ang), rZ = -Math.sin(geom.ang);
+    const progress = (filmed.t % filmed.duration) / filmed.duration;
+    const eta = (filmed.phase === "takeoff" ? 0.4 - progress : 0.45 - progress) * filmed.duration;
+    const p = filmed.group.position;
+    const v: [number, number, number] = dt > 0
+      ? [(p.x - filmed.prev.x) / dt, (p.y - filmed.prev.y) / dt, (p.z - filmed.prev.z) / dt]
+      : [0, 0, 0];
+    L = {
+      p: [p.x, p.y, p.z],
+      v,
+      fwd: [dirX, 0, dirZ],
+      up: [0, 1, 0],
+      right: [rX, 0, rZ],
+      len: 40,
+      gnd: p.y <= 8,
+      over: p.y,
+      eta,
+      dep: filmed.phase === "takeoff",
+    };
+  }
+  const place = (a: number, c: number, h: number): [number, number, number] => [
+    currentWay!.d[0] * a + currentWay!.r[0] * c,
+    h,
+    currentWay!.d[2] * a + currentWay!.r[2] * c,
+  ];
+  const view = currentWay ? director.step(dt, currentWay, place, L) : null;
+
+  // cockpit shot: hide the filmed plane's mesh so the lens is inside the cockpit
+  for (const p of planes) p.group.visible = p.t >= 0 && (p !== filmed || view?.shot !== "cockpit");
+
+  if (view && currentWay) {
+    _eye.set(view.eye[0], view.eye[1], view.eye[2]);
+    _aim.set(view.aim[0], view.aim[1], view.aim[2]);
+    _up.set(view.up[0], view.up[1], view.up[2]);
+    if (view.cut) {
+      camera.position.copy(_eye);
+      camera.up.copy(_up);
+      camera.fov = view.fov;
+      camera.updateProjectionMatrix();
+    } else {
+      const k = 1 - Math.exp(-dt / 0.06);
+      camera.position.lerp(_eye, k);
+      camera.up.lerp(_up, 1 - Math.exp(-dt / 0.12)).normalize();
+      camera.fov += (view.fov - camera.fov) * (1 - Math.exp(-dt / 0.12));
+      camera.updateProjectionMatrix();
+    }
+    camera.lookAt(_aim);
+  }
+
   renderer.render(scene, camera);
   requestAnimationFrame(tick);
 }
