@@ -12,6 +12,18 @@
   le quad reste noir en headless ; en vrai navigateur avec GPU, le pipeline (copié de
   black-hole-gpu) devrait fonctionner. Fallback : tout échec de page → relief complet.
 
+## Trouvailles techniques (bâtiments AAA, 2026-11)
+- B1–B3 (PLAN-BATIMENTS-AAA) adaptés à la stack three.js :
+  - façades vitrées : fenêtres par travées (3.2 m) et étages (3.1 m), matériaux séparés (glass : rough 0.16 / metal 0.78),
+    variation de luminosité par hachage déterministe, seulement à moins de 2.5 km du centre (~32k triangles).
+  - acrotères (parapets) sur les toits plats + corniche sous les toits ;
+  - toits découpés par type de couverture (tile/metal/flat) avec roughness/metalness adaptées ;
+  - dégradé d'AO au pied des murs (vertex color).
+- BUG latent corrigé : `mergeGeometries` exigeait les mêmes attributs/index — les toits plats (BoxGeometry indexée)
+  mélangeaient avec les formes non-indexées → tout échouait silencieusement ("buildings unavailable").
+  Tout est désormais converti en non-indexé (`nr()`), les mansard avec `toNonIndexed()`.
+- Résultat : 500 bâtiments, 4 meshes (murs+parapets / tile / metal / windows), ~47.6k triangles, 143k verts, aucun NaN.
+
 ## Trouvailles techniques (avions 3D, 2026-11)
 - `src/trfc.ts` : parseur TRFC (magic "TRFC", version 1, nv/ni u32, bounds 6×f32, vertices
   10×f32 (pos, normal, material, ao, uv), indices u32). Gzippé (1f8b) pour les .bin Boeing
