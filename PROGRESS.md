@@ -5,7 +5,9 @@
 - Validé dans le navigateur (Playwright headless shell) : caméra cinéma (directeur),
   avions animés, buildings Overture (33 bâtiments, 462 triangles), relief Mapterhorn,
   **post-traitement AAA** : EffectComposer (RenderPass → UnrealBloomPass → OutputPass,
-  HalfFloat, ACES) + sun-glow sprite HDR + PCFShadowMap (0.187).
+  HalfFloat, ACES) + sun-glow sprite HDR + PCFShadowMap (0.187),
+  **sky dome** (gradient shader navy→horizon + glow sun), **HUD live** (shot courant +
+  nb d'avions + avertissements offline relief/satellite/buildings).
 - **Satellite : KTX2 charge côté JS mais échoue à l'upload GPU en headless (SwiftShader)** —
   le quad reste noir en headless ; en vrai navigateur avec GPU, le pipeline (copié de
   black-hole-gpu) devrait fonctionner. Fallback : tout échec de page → relief complet.
