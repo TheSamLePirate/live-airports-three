@@ -1,4 +1,8 @@
 import * as THREE from "three";
+import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { fieldByCode } from "./runways";
 import { buildAirport } from "./airport";
 import { loadRelief } from "./relief";
@@ -18,7 +22,7 @@ const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.15;
 app.appendChild(renderer.domElement);
@@ -31,7 +35,7 @@ const camera = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 1, 6000
 
 const hemi = new THREE.HemisphereLight(0xbcd6ff, 0x20301c, 0.9);
 scene.add(hemi);
-const sun = new THREE.DirectionalLight(0xfff1d6, 2.4);
+const sun = new THREE.DirectionalLight(0xfff1d6, 1.9);
 sun.position.set(1800, 2600, 900);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
@@ -42,6 +46,39 @@ sun.shadow.camera.right = 3200;
 sun.shadow.camera.top = 3200;
 sun.shadow.camera.bottom = -3200;
 scene.add(sun);
+
+// soft sun glow — the bloom pass catches this (cheap radial sprite)
+const sunGlow = makeGlowTexture();
+const sunSprite = new THREE.Sprite(new THREE.SpriteMaterial({
+  map: sunGlow, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.55,
+  color: new THREE.Color(4.5, 3.5, 2.2), // HDR boost so the bloom pass catches only the sun
+}));
+sunSprite.scale.set(3000, 3000, 1);
+sunSprite.position.copy(sun.position).normalize().multiplyScalar(22000);
+scene.add(sunSprite);
+
+function makeGlowTexture(): THREE.CanvasTexture {
+  const c = document.createElement("canvas");
+  c.width = c.height = 256;
+  const ctx = c.getContext("2d")!;
+  const g = ctx.createRadialGradient(128, 128, 0, 128, 128, 128);
+  g.addColorStop(0, "rgba(255, 240, 210, 1)");
+  g.addColorStop(0.25, "rgba(255, 220, 160, 0.55)");
+  g.addColorStop(0.6, "rgba(255, 190, 120, 0.12)");
+  g.addColorStop(1, "rgba(255, 190, 120, 0)");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 256, 256);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+// post-processing: HDR render → subtle bloom → ACES/tone-map via OutputPass
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.3, 0.45, 2.0);
+composer.addPass(bloom);
+composer.addPass(new OutputPass());
 
 let airportGroup: THREE.Group | null = null;
 let currentPlanes: { update(dt: number): void; planes: any[] } | null = null;
@@ -198,7 +235,7 @@ function tick() {
     camera.lookAt(_aim);
   }
 
-  renderer.render(scene, camera);
+  composer.render();
   requestAnimationFrame(tick);
 }
 
@@ -209,4 +246,5 @@ addEventListener("resize", () => {
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
+  composer.setSize(innerWidth, innerHeight);
 });
