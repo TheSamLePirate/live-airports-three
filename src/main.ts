@@ -161,21 +161,29 @@ async function loadAirport() {
   };
   trySatellite().then((ok) => {
     if (ok) return;
+    status.textContent += " · relief (satellite unavailable)";
     loadRelief(field.lat, field.lon, scale, field.elev).then((mesh) => {
       if (!airportGroup) return;
       const old = airportGroup.children.find((c) => c.name === "ground");
       if (old) airportGroup.remove(old);
       airportGroup.add(mesh);
-    }).catch(() => {});
+    }).catch(() => {
+      status.textContent += " · relief unavailable";
+    });
   });
   status.textContent = `${field.name} (${field.ident}) · ${field.runways.length} runway${field.runways.length > 1 ? "s" : ""} · three ${THREE.REVISION}`;
 
   // Overture Maps buildings around the airport (real data, decoded client-side)
   loadBuildings(field.lat, field.lon, field.lat, field.lon).then((b) => {
-    if (!b || !airportGroup) return;
+    if (!b || !airportGroup) {
+      status.textContent += " · buildings unavailable";
+      return;
+    }
     airportGroup.add(b.group);
     status.textContent += ` · ${b.count} buildings`;
-  }).catch(() => {});
+  }).catch(() => {
+    status.textContent += " · buildings unavailable";
+  });
 }
 
 // debug/inspection hook (harmless in production)
