@@ -1,4 +1,5 @@
 // Overture Maps buildings (PLAN-BATIMENTS-AAA B1-B3 adapted to our stack):
+// B1 (silhouettes) + B2 (coverage/roof material split) + B3 (windows, parapet, AO).
 // the z 14 tile the airport's centre falls in, decoded from the real archive
 // (pmtiles.ts) into three.js meshes — walls (oriented box), roofs (flat / gabled /
 // hipped / mansard / shed), coloured by the measured materials. Pure data logic
@@ -124,6 +125,7 @@ export interface BuildingFeature {
   height: number; // walls
   roofH: number;
   shape: "flat" | "gabled" | "hipped" | "mansard" | "shed";
+  roofKind: "tile" | "metal" | "flat"; // from roof_material (B2: coverage)
   roofColour: number;
   wallColour: number;
   storeys: number;
@@ -177,7 +179,12 @@ export async function decodeBuildings(lat: number, lon: number, lat0: number, lo
     const given = overtureShape(pr.roof_shape);
     const shape: BuildingFeature["shape"] = given ?? (roof > 1 ? (b.hu > 1.4 * b.hv ? "gabled" : "hipped") : "flat");
     const wallColour = WALL_COLOURS[String(pr.facade_material ?? "")] ?? 0x7a7268;
-    const roofColour = colourCode(pr.roof_color) || ROOF_COLOURS[String(pr.roof_material ?? "")] || 0x5a534c;
+    const roofMat = String(pr.roof_material ?? "");
+    const roofKind: BuildingFeature["roofKind"] =
+      /zinc|metal|copper|aluminium|aluminum/i.test(roofMat) ? "metal"
+      : /concrete|gravel|tar|asbestos|eternit|flat/i.test(roofMat) ? "flat"
+      : "tile";
+    const roofColour = colourCode(pr.roof_color) || ROOF_COLOURS[roofMat] || 0x5a534c;
     out.push({
       cx: b.cx, cy: -b.cy, // scene z = -north
       heading: Math.atan2(b.uy, b.ux),
@@ -185,6 +192,7 @@ export async function decodeBuildings(lat: number, lon: number, lat0: number, lo
       height: top - roof,
       roofH: roof,
       shape: shape === "flat" && roof > 1 ? "hipped" : shape,
+      roofKind: shape === "flat" ? "flat" : roofKind,
       roofColour, wallColour,
       storeys: floors !== null && floors > 0 ? Math.min(99, Math.round(floors)) : 0,
     });
@@ -281,7 +289,7 @@ function mansard(hu: number, hv: number, rise: number, y: number): THREE.BufferG
   withUV(g);
   const top = new THREE.BoxGeometry(ridgeHalf * 2, rise - lo, hw * 2);
   top.translate(0, y + lo + (rise - lo) / 2, 0);
-  return mergeGeometries([g, top])!;
+  return mergeGeometries([g, top.toNonIndexed()])!;
 }
 
 function roofGeometry(shape: BuildingFeature["shape"], hu: number, hv: number, rise: number, y: number): THREE.BufferGeometry {
@@ -294,40 +302,161 @@ function roofGeometry(shape: BuildingFeature["shape"], hu: number, hv: number, r
   }
 }
 
-/** a merged mesh of all buildings (walls one mesh, roofs another), real-scale metres */
+/** deterministic hash for per-window / per-building variation */
+function hash3(a: number, b: number, c: number): number {
+  let h = (a * 374761393 + b * 668265263 + c * 2246822519) | 0;
+  h = (h ^ (h >> 13)) * 1274126177;
+  return ((h ^ (h >> 16)) >>> 0) / 4294967295;
+}
+
+/** non-indexed, compatible attribute set for merging */
+function nr(g: THREE.BufferGeometry): THREE.BufferGeometry {
+  const out = g.index ? g.toNonIndexed() : g;
+  return out;
+}
+
+function colourize(g: THREE.BufferGeometry, r: number, gg: number, b: number, ao = 1): THREE.BufferGeometry {
+  const n = g.getAttribute("position").count;
+  const cols = new Float32Array(n * 3);
+  const pos = g.getAttribute("position");
+  for (let i = 0; i < n; i++) {
+    const y = pos.getY(i);
+    const ao2 = ao * (y < 0.9 ? 0.68 + 0.32 * Math.max(0, y) / 0.9 : 1); // cheap occlusion at the base
+    cols[i * 3] = r * ao2; cols[i * 3 + 1] = gg * ao2; cols[i * 3 + 2] = b * ao2;
+  }
+  g.setAttribute("color", new THREE.BufferAttribute(cols, 3));
+  return g;
+}
+
+/** two triangles (a,b,c) and (a,c,d) written into pts; normals/colors per vertex */
+function pushQuad(pts: number[], nor: number[], col: number[], a: number[], b: number[], c: number[], d: number[], n: number[], brightness: number): void {
+  pts.push(...a, ...b, ...c, ...a, ...c, ...d);
+  for (let i = 0; i < 6; i++) {
+    nor.push(n[0], n[1], n[2]);
+    col.push(brightness, brightness, brightness);
+  }
+}
+
+/**
+ * facade windows for one building, in the building's LOCAL frame
+ * (u along the heading axis, v perpendicular, y up). Long faces: horizontal
+ * axis = u; short faces: horizontal axis = v. Caller rotates/translates.
+ */
+function facadeWindows(f: BuildingFeature, seed: number): { positions: number[]; normals: number[]; colors: number[] } {
+  const pts: number[] = [], nor: number[] = [], col: number[] = [];
+  const wallH = Math.max(1.5, f.height);
+  const nFloors = Math.max(1, Math.round(wallH / 3.1));
+  const floorH = wallH / nFloors;
+  const maxY = wallH - 0.25;
+  const longTrav = Math.max(1, Math.round((2 * f.hu) / 3.2));
+  const shortTrav = Math.max(1, Math.round((2 * f.hv) / 3.2));
+  for (let side = -1; side <= 1; side += 2) {
+    // long faces (v = side * hv, normal = side * v)
+    const lstep = (2 * f.hu) / longTrav;
+    for (let i = 0; i < longTrav; i++) {
+      const u0 = -f.hu + lstep * i + lstep * 0.24, u1 = -f.hu + lstep * (i + 1) - lstep * 0.24;
+      if (u1 - u0 < 0.4) continue;
+      for (let fl = 0; fl < nFloors; fl++) {
+        const cy = floorH * (fl + 0.55);
+        if (cy + 0.8 > maxY) continue;
+        const brightness = 0.72 + 0.28 * hash3(seed, i, fl);
+        const vOut = side * (f.hv + 0.06);
+        pushQuad(pts, nor, col,
+          [u0, cy - 0.7, vOut], [u1, cy - 0.7, vOut], [u1, cy + 0.7, vOut], [u0, cy + 0.7, vOut],
+          [0, 0, side], brightness);
+      }
+    }
+    // short faces (u = side * hu, normal = side * u)
+    const sstep = (2 * f.hv) / shortTrav;
+    for (let i = 0; i < shortTrav; i++) {
+      const v0 = -f.hv + sstep * i + sstep * 0.24, v1 = -f.hv + sstep * (i + 1) - sstep * 0.24;
+      if (v1 - v0 < 0.4) continue;
+      for (let fl = 0; fl < nFloors; fl++) {
+        const cy = floorH * (fl + 0.55);
+        if (cy + 0.8 > maxY) continue;
+        const brightness = 0.72 + 0.28 * hash3(seed + 17, i + 31, fl);
+        const uOut = side * (f.hu + 0.06);
+        pushQuad(pts, nor, col,
+          [uOut, cy - 0.7, v0], [uOut, cy - 0.7, v1], [uOut, cy + 0.7, v1], [uOut, cy + 0.7, v0],
+          [side, 0, 0], brightness);
+      }
+    }
+  }
+  return { positions: pts, normals: nor, colors: col };
+}
+
+/** a merged mesh of all buildings: walls+parapet (one), roofs (per coverage kind), windows (one) */
 export function buildBuildings(features: BuildingFeature[]): THREE.Group {
   const walls: THREE.BufferGeometry[] = [];
-  const roofs: THREE.BufferGeometry[] = [];
-  const wallColours: number[] = [];
-  const roofColours: number[] = [];
-  for (const f of features) {
-    const wallH = Math.max(1.5, f.height);
-    const wall = new THREE.BoxGeometry(f.hu * 2, wallH, f.hv * 2);
-    const m = new THREE.Matrix4()
-      .makeTranslation(f.cx, wallH / 2, f.cy)
-      .multiply(new THREE.Matrix4().makeRotationY(f.heading));
-    wall.applyMatrix4(m);
-    // per-vertex colour (walls share one material)
-    const n = wall.getAttribute("position").count;
-    const cols = new Float32Array(n * 3);
-    const c = new THREE.Color(f.wallColour);
-    for (let i = 0; i < n; i++) { cols[i * 3] = c.r; cols[i * 3 + 1] = c.g; cols[i * 3 + 2] = c.b; }
-    wall.setAttribute("color", new THREE.BufferAttribute(cols, 3));
-    walls.push(wall);
+  const roofs: Record<"tile" | "metal" | "flat", THREE.BufferGeometry[]> = { tile: [], metal: [], flat: [] };
+  const winPts: number[] = [], winNor: number[] = [], winCol: number[] = [];
 
+  for (let i = 0; i < features.length; i++) {
+    const f = features[i]!;
+    const wallH = Math.max(1.5, f.height);
+    const rotY = new THREE.Matrix4().makeRotationY(f.heading);
+    const rot3 = new THREE.Matrix3().getNormalMatrix(rotY);
+    const trans = new THREE.Matrix4().makeTranslation(f.cx, 0, f.cy);
+    const worldM = trans.clone().multiply(rotY);
+
+    // walls
+    const wall = new THREE.BoxGeometry(f.hu * 2, wallH, f.hv * 2);
+    wall.translate(0, wallH / 2, 0);
+    const wc = new THREE.Color(f.wallColour);
+    colourize(wall, wc.r, wc.g, wc.b);
+    wall.applyMatrix4(worldM);
+    walls.push(nr(wall));
+
+    // eaves ledge (thin proud band at the top of the walls)
+    const ledge = new THREE.BoxGeometry(f.hu * 2 + 0.34, 0.24, f.hv * 2 + 0.34);
+    ledge.translate(0, wallH - 0.12, 0);
+    colourize(ledge, wc.r * 1.05, wc.g * 1.05, wc.b * 1.05, 1);
+    ledge.applyMatrix4(worldM);
+    walls.push(nr(ledge));
+
+    // acrotère (parapet) for flat roofs
+    if (f.shape === "flat") {
+      const t = 0.16, h = 0.55;
+      const parts: [number, number, number, number][] = [
+        [0, f.hv - t / 2, f.hu * 2 + t, t],
+        [0, -(f.hv - t / 2), f.hu * 2 + t, t],
+        [f.hu - t / 2, 0, t, f.hv * 2 - t],
+        [-(f.hu - t / 2), 0, t, f.hv * 2 - t],
+      ];
+      for (const [ox, oz, w, d] of parts) {
+        const p = new THREE.BoxGeometry(w, h, d);
+        p.translate(ox, wallH + h / 2, oz);
+        colourize(p, wc.r * 1.07, wc.g * 1.07, wc.b * 1.07, 1);
+        p.applyMatrix4(worldM);
+        walls.push(nr(p));
+      }
+    }
+
+    // roof
     const roof = roofGeometry(f.shape, f.hu, f.hv, Math.max(0.8, f.roofH), wallH);
-    roof.applyMatrix4(new THREE.Matrix4().makeTranslation(f.cx, 0, f.cy).multiply(new THREE.Matrix4().makeRotationY(f.heading)));
-    const rn = roof.getAttribute("position").count;
-    const rc = new Float32Array(rn * 3);
-    const rc2 = new THREE.Color(f.roofColour);
-    for (let i = 0; i < rn; i++) { rc[i * 3] = rc2.r; rc[i * 3 + 1] = rc2.g; rc[i * 3 + 2] = rc2.b; }
-    roof.setAttribute("color", new THREE.BufferAttribute(rc, 3));
-    roofs.push(roof);
-    wallColours.push(f.wallColour);
-    roofColours.push(f.roofColour);
+    const rc = new THREE.Color(f.roofColour);
+    colourize(roof, rc.r, rc.g, rc.b, 1);
+    roof.applyMatrix4(worldM);
+    roofs[f.roofKind].push(nr(roof));
+
+    // windows (only within 700 m of the origin — beyond that they are subpixel)
+    if (Math.hypot(f.cx, f.cy) < 2500) {
+      const { positions, normals, colors } = facadeWindows(f, i * 97 + 7);
+      const n = positions.length / 3;
+      const v = new THREE.Vector3(), vn = new THREE.Vector3();
+      for (let k = 0; k < n; k++) {
+        v.set(positions[k * 3]!, positions[k * 3 + 1]!, positions[k * 3 + 2]!).applyMatrix4(rotY).add(new THREE.Vector3(f.cx, 0, f.cy));
+        winPts.push(v.x, v.y, v.z);
+        vn.set(normals[k * 3]!, normals[k * 3 + 1]!, normals[k * 3 + 2]!).applyMatrix3(rot3).normalize();
+        winNor.push(vn.x, vn.y, vn.z);
+        winCol.push(colors[k * 3]!, colors[k * 3 + 1]!, colors[k * 3 + 2]!);
+      }
+    }
   }
+
   const group = new THREE.Group();
   group.name = "buildings";
+
   if (walls.length) {
     const wallMesh = new THREE.Mesh(
       mergeGeometries(walls, false)!,
@@ -337,14 +466,29 @@ export function buildBuildings(features: BuildingFeature[]): THREE.Group {
     wallMesh.receiveShadow = true;
     group.add(wallMesh);
   }
-  if (roofs.length) {
-    const roofMesh = new THREE.Mesh(
-      mergeGeometries(roofs, false)!,
-      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.65, metalness: 0.12 })
-    );
-    roofMesh.castShadow = true;
-    roofMesh.receiveShadow = true;
-    group.add(roofMesh);
+  const roofMats = {
+    tile: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78, metalness: 0.08 }),
+    metal: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.34, metalness: 0.55 }),
+    flat: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, metalness: 0.05 }),
+  } as const;
+  for (const kind of ["tile", "metal", "flat"] as const) {
+    const list = roofs[kind];
+    if (!list.length) continue;
+    const mesh = new THREE.Mesh(mergeGeometries(list, false)!, roofMats[kind]);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    group.add(mesh);
+  }
+  if (winPts.length) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(winPts, 3));
+    g.setAttribute("normal", new THREE.Float32BufferAttribute(winNor, 3));
+    g.setAttribute("color", new THREE.Float32BufferAttribute(winCol, 3));
+    const mesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({
+      vertexColors: true, color: 0x8fa6b4, roughness: 0.16, metalness: 0.78,
+    }));
+    mesh.receiveShadow = true;
+    group.add(mesh);
   }
   return group;
 }
