@@ -12,6 +12,29 @@
   le quad reste noir en headless ; en vrai navigateur avec GPU, le pipeline (copié de
   black-hole-gpu) devrait fonctionner. Fallback : tout échec de page → relief complet.
 
+## Trouvailles techniques (avions 3D, 2026-11)
+- `src/trfc.ts` : parseur TRFC (magic "TRFC", version 1, nv/ni u32, bounds 6×f32, vertices
+  10×f32 (pos, normal, material, ao, uv), indices u32). Gzippé (1f8b) pour les .bin Boeing
+  et CRJ-FG → décompression via DecompressionStream("gzip").
+- Meshes réels (frames ship : x gauche, y haut, z nez, mètres) :
+  - a320.bin (non zippé) : 10422 verts, bounds x±17.1, y-3.2..8.4, z-21.1..16.5
+  - crj-fg/crj900.bin (gzipé) : 51924 verts, x±12.0, y-3.8..3.3, z-18.2..18.2
+  - boeing/b738.bin (gzipé) : 39368 verts, x±17.8, y-3.0..9.9, z-19.6..19.8
+  - boeing/b744.bin (gzipé) : 32290 verts, x±32.7, y-5.6..14.4, z-41.1..29.8
+  - boeing/b772.bin (gzipé) : 29948 verts, x±30.4, y-5.8..12.4, z-39.1..25.4
+  - boeing/b77w.bin (gzipé) : 38937 verts, x±32.4, y-5.8..12.4, z-43.8..30.6
+  - Matériaux : 40 fuselage peint, 42 lentilles, 55-58 gear (A320) ; UVs réelles (0..1) →
+    1 matériau standard par avion avec map .jpg (sRGB). Boeing : 737-800.jpg / 777.jpg /
+    747-400.jpg. CRJ-FG : crj-fg/crj900.jpg. A320 : a320.jpg.
+- `src/aircraft.ts` : loadAircraftAssets() (fetch + parse + THREE.TextureLoader, textures en
+  sRGB) ; `makeFallbackAsset()` (procedural, secours si charge échoue).
+- `src/planes.ts` : createPlanes(runways, assets) — 1 avion par piste (max 3), pool de meshes
+  réels cyclés, y = hauteur roues au sol (groundLift = -bounds.lo.y × scale), échelle 1.6.
+- index.ts : route `/traffic/*` (black-hole-gpu en lecture seule, comme /earth-surface et
+  /runways).
+- Headless (SwiftShader) ne crée pas de contexte WebGL → validation = parse TRFC via bun +
+  routes HTTP ; rendu réel à vérifier en vrai navigateur.
+
 ## Trouvailles techniques
 - Overture Maps z14 : `https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles/2026-11-18.0/PMTiles/`
   - release list : `?list-type=2&prefix=tiles/&delimiter=/`
@@ -31,6 +54,6 @@
   capture copiés en `.cjs` dans black-hole-gpu (son package.json est "type": "module").
 
 ## Prochaine micro-étape
-- [ ] Vérifier le rendu satellites en vrai navigateur (pas headless) ; sinon affiner
-      le fallback relief.
+- [ ] Vérifier le rendu des avions (meshes réels) + post-traitement en vrai navigateur
+      (SwiftShader headless ne crée pas de contexte WebGL).
 - [ ] Continuer PLAN.md : live traffic (feed.ts relay), polish (HUD états offline).

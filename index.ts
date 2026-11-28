@@ -22,6 +22,13 @@ const server = Bun.serve({
       if (!(await file.exists())) return new Response("not found", { status: 404 });
       return new Response(file);
     },
+    "/traffic/*": async (req) => {
+      const path = new URL(req.url).pathname.replace(/^.*\/traffic\//, "");
+      if (path.includes("..")) return new Response("bad path", { status: 400 });
+      const file = Bun.file(`${ASSETS}traffic/${path}`);
+      if (!(await file.exists())) return new Response("not found", { status: 404 });
+      return new Response(file);
+    },
     "/runways/*": async (req) => {
       const path = new URL(req.url).pathname.replace(/^.*\/runways\//, "");
       if (path.includes("..")) return new Response("bad path", { status: 400 });

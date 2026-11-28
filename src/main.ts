@@ -3,11 +3,13 @@ import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 import { fieldByCode } from "./runways";
 import { buildAirport } from "./airport";
 import { loadRelief } from "./relief";
 import { loadBuildings } from "./buildings";
 import { createPlanes } from "./planes";
+import { loadAircraftAssets } from "./aircraft";
 import { AirportDirector, type Lander, type RunwayWay } from "./director";
 import type { RunwayGeom } from "./airport";
 import { buildSatelliteGround } from "./satellite";
@@ -53,7 +55,7 @@ scene.add(sun);
 const sunGlow = makeGlowTexture();
 const sunSprite = new THREE.Sprite(new THREE.SpriteMaterial({
   map: sunGlow, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.55,
-  color: new THREE.Color(4.5, 3.5, 2.2), // HDR boost so the bloom pass catches only the sun
+  color: new THREE.Color(6.0, 4.6, 2.8), // HDR boost so the bloom pass catches only the sun
 }));
 sunSprite.scale.set(3000, 3000, 1);
 sunSprite.position.copy(sun.position).normalize().multiplyScalar(22000);
@@ -112,8 +114,42 @@ scene.add(skyDome);
 // post-processing: HDR render → subtle bloom → ACES/tone-map via OutputPass
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
-const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.3, 0.45, 2.0);
+const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.26, 0.4, 2.9);
 composer.addPass(bloom);
+
+// cinematic finish: subtle vignette + film grain + slight contrast lift
+const finishPass = new ShaderPass({
+  uniforms: {
+    tDiffuse: { value: null },
+    uTime: { value: 0 },
+    uVignette: { value: 0.32 },
+    uGrain: { value: 0.012 },
+  },
+  vertexShader: /* glsl */`
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }`,
+  fragmentShader: /* glsl */`
+    uniform sampler2D tDiffuse;
+    uniform float uTime, uVignette, uGrain;
+    varying vec2 vUv;
+    float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+    void main() {
+      vec3 col = texture2D(tDiffuse, vUv).rgb;
+      // slight contrast lift (filmic toe/shoulder)
+      col = pow(max(col, 0.0), vec3(1.04)) * 1.03;
+      // vignette
+      vec2 d = vUv - 0.5;
+      float v = 1.0 - uVignette * dot(d, d) * 2.2;
+      col *= smoothstep(0.0, 1.0, v);
+      // grain (time-varying)
+      col += (hash(vUv * vec2(1920.0, 1080.0) + fract(uTime) * 7.0) - 0.5) * uGrain;
+      gl_FragColor = vec4(col, 1.0);
+    }`,
+});
+composer.addPass(finishPass);
 composer.addPass(new OutputPass());
 
 let airportGroup: THREE.Group | null = null;
@@ -139,7 +175,8 @@ async function loadAirport() {
   const { group, scale, runways: runwayGeoms } = buildAirport(field);
   if (airportGroup) scene.remove(airportGroup);
   airportGroup = group;
-  const planes = createPlanes(runwayGeoms);
+  const assets = await loadAircraftAssets();
+  const planes = createPlanes(runwayGeoms, assets);
   group.add(planes.group);
   currentPlanes = planes;
   currentWay = wayFor(runwayGeoms[0]!);
@@ -282,6 +319,7 @@ function tick() {
     camera.lookAt(_aim);
   }
 
+  finishPass.uniforms.uTime.value = clock.elapsedTime;
   composer.render();
   requestAnimationFrame(tick);
 }

@@ -16,7 +16,7 @@ observe atterrissages/décollages.
 2. Pistes : loader tuiles `assets/runways/v1/*.json` → meshes pistes/taches ; choix aéroport au hasard ou via `?ident=`.
 3. Satellite + relief : calque orthophoto (Mapterhorn, remplace Terrarium) + DEM/relief ; orthophoto Web Mercator + per-tile heights.
 4. Bâtiments OSM : BD TOPO France / OpenFreeMap OSM — B1 (silhouette toiture), B2 (matériaux/façades), B3 (ombres exactes).
-5. Avions 3D : meshes `assets/traffic/*.bin` + `a320.jpg` ; logique landing/runway-phase/atc/feed → atterrissages + décollages animés.
+5. Avions 3D : meshes `assets/traffic/*.bin` + `a320.jpg` ; logique landing/runway-phase/atc/feed → atterrissages + décollages animés. **[partiel]** — meshes réels chargés (A320, CRJ-900, Boeing 737-800/747-400/777/777W) + textures .jpg via `src/aircraft.ts` (parseur `src/trfc.ts`, route `/traffic/*`) ; `src/planes.ts` remplacé par la boucle takeoff/landing sur les meshes réels ; `makeFallbackAsset()` en secours ; logique landing/runway-phase/atc/feed encore à porter.
 6. Caméra cinématique : port `src/cine/airport.ts` (`AIRPORT_SHOTS`, pures) → eye/aim/up/field out par shot ; séquence réalisateur (tower/threshold/touchdown/rotation/climbout/lineup/wing/chase/cockpit/drone).
 7. Live traffic : relay `stream.samlepirate.org` (ou localhost) via `feed.ts` ; mise à jour 15 s air / 10 s sea.
 8. Polish AAA : post-traitement (bloom, tone mapping ACES), ombres PCF, atmosphère, UI aéroport/shot, états offline.
