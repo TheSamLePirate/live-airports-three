@@ -3,7 +3,9 @@
 ## État actuel
 - Projet live-airports-three : scène 3D « aéroports en direct » (Three.js + Bun).
 - Validé dans le navigateur (Playwright headless shell) : caméra cinéma (directeur),
-  avions animés, buildings Overture (33 bâtiments, 462 triangles), relief Mapterhorn.
+  avions animés, buildings Overture (33 bâtiments, 462 triangles), relief Mapterhorn,
+  **post-traitement AAA** : EffectComposer (RenderPass → UnrealBloomPass → OutputPass,
+  HalfFloat, ACES) + sun-glow sprite HDR + PCFShadowMap (0.187).
 - **Satellite : KTX2 charge côté JS mais échoue à l'upload GPU en headless (SwiftShader)** —
   le quad reste noir en headless ; en vrai navigateur avec GPU, le pipeline (copié de
   black-hole-gpu) devrait fonctionner. Fallback : tout échec de page → relief complet.
@@ -29,4 +31,4 @@
 ## Prochaine micro-étape
 - [ ] Vérifier le rendu satellites en vrai navigateur (pas headless) ; sinon affiner
       le fallback relief.
-- [ ] Continuer PLAN.md : live traffic (feed.ts relay), polish (bloom/ACES/PCF/HUD).
+- [ ] Continuer PLAN.md : live traffic (feed.ts relay), polish (HUD états offline).
