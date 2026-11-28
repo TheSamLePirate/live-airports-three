@@ -41,6 +41,7 @@ export async function buildSatelliteGround(
     x: (lon2 - lon) * span * cosLat,
     z: -(lat2 - lat) * span, // local +z = south
   });
+  let failed = 0;
   const promises: Promise<void>[] = [];
   for (let j = 0; j < region.rows; j++) {
     for (let i = 0; i < region.columns; i++) {
@@ -69,10 +70,14 @@ export async function buildSatelliteGround(
           mat.map = tex;
           mat.color.set(0xffffff);
           mat.needsUpdate = true;
-        }).catch(() => { /* keep the dark placeholder — relief fallback's job */ })
+        }).catch(() => {
+          failed++;
+          mesh.visible = false; // drop this quad; the relief underneath shows through
+        })
       );
     }
   }
   await Promise.all(promises);
+  if (failed > 0) return null; // a page failed — the caller falls back to the relief entirely
   return { group, region };
 }

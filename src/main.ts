@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { fieldByCode } from "./runways";
 import { buildAirport } from "./airport";
 import { loadRelief } from "./relief";
+import { loadBuildings } from "./buildings";
 import { createPlanes } from "./planes";
 import { AirportDirector, type Lander, type RunwayWay } from "./director";
 import type { RunwayGeom } from "./airport";
@@ -95,7 +96,41 @@ async function loadAirport() {
     }).catch(() => {});
   });
   status.textContent = `${field.name} (${field.ident}) · ${field.runways.length} runway${field.runways.length > 1 ? "s" : ""} · three ${THREE.REVISION}`;
+
+  // Overture Maps buildings around the airport (real data, decoded client-side)
+  loadBuildings(field.lat, field.lon, field.lat, field.lon).then((b) => {
+    if (!b || !airportGroup) return;
+    airportGroup.add(b.group);
+    status.textContent += ` · ${b.count} buildings`;
+  }).catch(() => {});
 }
+
+// debug/inspection hook (harmless in production)
+(window as any).__setCam = (x: number, y: number, z: number, tx = 0, ty = 0, tz = 0) => {
+  camera.position.set(x, y, z);
+  camera.fov = 50;
+  camera.updateProjectionMatrix();
+  camera.lookAt(tx, ty, tz);
+  (window as any).__holdCam = true;
+};
+(window as any).__cameraPos = () => ({ x: camera.position.x, y: camera.position.y, z: camera.position.z, fov: camera.fov });
+(window as any).__satellite = () => {
+  const g = scene.getObjectByName("satellite-ground");
+  if (!g) return null;
+  return g.children.map((c: any) => ({
+    name: c.name,
+    hasMap: !!(c.material && c.material.map),
+    mapFormat: c.material && c.material.map ? c.material.map.format : null,
+    mapType: c.material && c.material.map ? String(c.material.map.type) : null,
+    color: c.material ? c.material.color.getHex() : null,
+  })).slice(0, 6);
+};
+(window as any).__sceneInfo = () => {
+  const b = scene.getObjectByName("buildings");
+  let tris = 0;
+  if (b) b.traverse((o: any) => { if (o.geometry) tris += o.geometry.getAttribute("position").count / 3; });
+  return { buildings: b ? "present" : "missing", triangles: tris, children: scene.children.length };
+};
 
 const clock = new THREE.Clock();
 const _aim = new THREE.Vector3();
@@ -127,7 +162,7 @@ function tick() {
       fwd: [dirX, 0, dirZ],
       up: [0, 1, 0],
       right: [rX, 0, rZ],
-      len: 40,
+      len: 68, // the plane's visual length (1.6x, not to-scale)
       gnd: p.y <= 8,
       over: p.y,
       eta,
@@ -139,7 +174,7 @@ function tick() {
     h,
     currentWay!.d[2] * a + currentWay!.r[2] * c,
   ];
-  const view = currentWay ? director.step(dt, currentWay, place, L) : null;
+  const view = currentWay && !(window as any).__holdCam ? director.step(dt, currentWay, place, L) : null;
 
   // cockpit shot: hide the filmed plane's mesh so the lens is inside the cockpit
   for (const p of planes) p.group.visible = p.t >= 0 && (p !== filmed || view?.shot !== "cockpit");
