@@ -16,6 +16,8 @@ interface Region { id: string; label: string; west: number; north: number; step:
 
 const app = document.getElementById("app")!;
 const status = document.getElementById("status")!;
+const shotEl = document.getElementById("shot");
+const planesEl = document.getElementById("planes");
 const ident = (new URLSearchParams(location.search).get("ident") || "LFPG").toUpperCase();
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -28,7 +30,7 @@ renderer.toneMappingExposure = 1.15;
 app.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x0d1826);
+scene.background = new THREE.Color(0x0b1524);
 scene.fog = new THREE.FogExp2(0x0d1826, 0.00045);
 
 const camera = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 1, 60000);
@@ -72,6 +74,40 @@ function makeGlowTexture(): THREE.CanvasTexture {
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
+
+// gradient sky dome with a soft glow toward the sun — the bloom pass catches the halo
+const skyDome = new THREE.Mesh(
+  new THREE.SphereGeometry(45000, 32, 24),
+  new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    uniforms: {
+      uZenith: { value: new THREE.Color(0x0b1524) },
+      uHorizon: { value: new THREE.Color(0x2e4260) },
+      uSunDir: { value: sun.position.clone().normalize() },
+      uSun: { value: new THREE.Color(0xffdfae) },
+    },
+    vertexShader: /* glsl */`
+      varying vec3 vDir;
+      void main() {
+        vDir = position;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }`,
+    fragmentShader: /* glsl */`
+      varying vec3 vDir;
+      uniform vec3 uZenith, uHorizon, uSunDir, uSun;
+      void main() {
+        vec3 d = normalize(vDir);
+        float h = smoothstep(-0.08, 0.55, d.y);
+        vec3 col = mix(uHorizon, uZenith, h);
+        float s = max(dot(d, normalize(uSunDir)), 0.0);
+        col += uSun * (pow(s, 14.0) * 0.55 + pow(s, 3.0) * 0.10);
+        gl_FragColor = vec4(col, 1.0);
+      }`,
+  }),
+);
+skyDome.renderOrder = -1;
+scene.add(skyDome);
 
 // post-processing: HDR render → subtle bloom → ACES/tone-map via OutputPass
 const composer = new EffectComposer(renderer);
@@ -215,6 +251,9 @@ function tick() {
 
   // cockpit shot: hide the filmed plane's mesh so the lens is inside the cockpit
   for (const p of planes) p.group.visible = p.t >= 0 && (p !== filmed || view?.shot !== "cockpit");
+
+  if (shotEl) shotEl.textContent = view ? `shot: ${view.shot}` : "";
+  if (planesEl) planesEl.textContent = `${planes.length} plane${planes.length === 1 ? "" : "s"} in play`;
 
   if (view && currentWay) {
     _eye.set(view.eye[0], view.eye[1], view.eye[2]);
